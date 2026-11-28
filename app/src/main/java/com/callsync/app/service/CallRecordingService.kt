@@ -147,7 +147,10 @@ class CallRecordingService : Service() {
 
     private fun onOffHook() {
         inCall = true
-        if (active || declinedThisCall) return
+        if (active) return
+        // Puts "● Record" on the ongoing notification for the rest of the call.
+        updateNotification("Call active — not recording")
+        if (declinedThisCall) return
         if (AppSettings.askBeforeRecording(this)) {
             showRecordPrompt()
             RecorderState.lastEvent.value = "Call detected ${now()} — waiting for Record / Don't record"
@@ -170,18 +173,25 @@ class CallRecordingService : Service() {
     private fun onDeclineChosen() {
         cancelRecordPrompt()
         declinedThisCall = true
-        RecorderState.lastEvent.value = "Call at ${now()} not recorded (you chose Don't record)"
+        RecorderState.lastEvent.value = "Call at ${now()} not recorded — tap ● Record in the notification to start anyway"
     }
 
-    private fun startRecording() {
-        if (active) return
-        val recorder = ShizukuManager.recorder
+    private fun startRecording(attempt: Int = 0) {
+        if (active || !inCall) return
+        val recorder = ShizukuManager.recorder?.takeIf { ShizukuManager.isRecorderReady() }
         if (recorder == null) {
-            Log.w(TAG, "OFFHOOK but no Shizuku recorder bound; cannot record")
-            // Kick off a rebind so the next call is covered even if this one isn't.
+            // The recorder binding is async and can drop (Shizuku restart, app
+            // update). Binding again takes about a second, so wait for it instead of
+            // failing the tap outright, which is what made Record "sometimes not work".
             ShizukuManager.ensureBound()
+            if (attempt < CONNECT_RETRIES) {
+                RecorderState.lastEvent.value = "Connecting to the recorder…"
+                healthHandler.postDelayed({ startRecording(attempt + 1) }, CONNECT_RETRY_MS)
+                return
+            }
+            Log.w(TAG, "no Shizuku recorder after ${CONNECT_RETRIES} retries; cannot record")
             RecorderState.lastEvent.value = "Call at ${now()} NOT recorded — Shizuku not connected"
-            updateNotification("Call active — recorder not connected")
+            reportStartFailed("Shizuku isn't connected. Open Shizuku, make sure it's running, then tap Record.")
             return
         }
         val file = newOutputFile()
@@ -190,6 +200,7 @@ class CallRecordingService : Service() {
         }.getOrNull()
         if (pfd == null) {
             Log.e(TAG, "could not open output file ${file.absolutePath}")
+            reportStartFailed("Couldn't create the recording file.")
             return
         }
         currentFile = file
@@ -216,19 +227,42 @@ class CallRecordingService : Service() {
                 // Upgrade to microphone type now that a call is actively recording.
                 startForegroundTyped(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, "Recording…")
                 widgetHandler.post(widgetTick)
+                // startRecording() returns before capture begins; the audio source
+                // can still refuse in the recorder process. Check it really runs.
+                healthHandler.postDelayed({ verifyCaptureRunning() }, VERIFY_DELAY_MS)
             }
             .onFailure {
                 Log.e(TAG, "startRecording failed", it)
                 RecorderState.lastEvent.value = "Start failed ${now()}: ${it.message}"
                 runCatching { pfd.close() }
+                runCatching { file.delete() }
+                currentFile = null; currentPfd = null
                 liveTranscriber?.stop(); liveTranscriber = null
+                reportStartFailed("The recorder didn't respond.")
             }
+    }
+
+    /** If the recorder process isn't capturing after all, say so instead of pretending. */
+    private fun verifyCaptureRunning() {
+        if (!active) return
+        val capturing = runCatching { ShizukuManager.recorder?.isRecording() == true }.getOrDefault(false)
+        if (capturing) return
+        Log.w(TAG, "recorder not capturing ${VERIFY_DELAY_MS}ms after start")
+        stopCurrent(save = false, reason = "Recording failed to start ${now()}")
+        reportStartFailed("The phone didn't hand over the call audio.")
+    }
+
+    /** A visible, buzzing "it didn't work" with a Record button to try again. */
+    private fun reportStartFailed(why: String) {
+        if (!inCall) return
+        showRecordNotification(title = "Recording didn't start", text = "$why Tap Record to try again.")
     }
 
     private fun onIdle() {
         inCall = false
         declinedThisCall = false
         cancelRecordPrompt()
+        if (!active) updateNotification("Idle — waiting for a call")
         // The call-log row for this call is written as the call ends; sync it.
         com.callsync.app.sync.CallLogSyncWorker.enqueueSoon(applicationContext)
         if (!active) return
@@ -253,7 +287,10 @@ class CallRecordingService : Service() {
         RecorderState.recording.value = false
         RecorderState.lastEvent.value = reason
         // Drop the microphone type again — back to the idle specialUse watcher.
-        startForegroundTyped(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, "Idle — waiting for a call")
+        startForegroundTyped(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            if (inCall) "Call active — not recording" else "Idle — waiting for a call",
+        )
         widgetHandler.removeCallbacks(widgetTick)
         com.callsync.app.widget.CallSyncWidget.refresh(applicationContext)
         if (file == null) return
@@ -388,6 +425,9 @@ class CallRecordingService : Service() {
             )
             builder.addAction(0, "Stop & save", actionPendingIntent(ACTION_STOP_SAVE, 2))
             builder.addAction(0, "Cancel", actionPendingIntent(ACTION_CANCEL, 3))
+        } else if (inCall) {
+            // Start any time during the call, also after "Not now".
+            builder.addAction(0, "● Record", actionPendingIntent(ACTION_RECORD, 6))
         }
         return builder.build()
     }
@@ -408,7 +448,10 @@ class CallRecordingService : Service() {
     }
 
     /** Used when the overlay is not allowed, and on the lock screen. */
-    private fun showRecordNotification() {
+    private fun showRecordNotification(
+        title: String = "Record this call?",
+        text: String = "Tap Record to add the transcript in Notion.",
+    ) {
         val mgr = getSystemService(NotificationManager::class.java)
         mgr.createNotificationChannel(
             NotificationChannel(PROMPT_CHANNEL_ID, "Record this call?", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -420,14 +463,9 @@ class CallRecordingService : Service() {
         // call, so naming someone here would name the wrong person.
         val notification = NotificationCompat.Builder(this, PROMPT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Record this call?")
-            .setContentText("Tap Record to add the transcript in Notion.")
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "A call just started. Tap RECORD to record it and add the transcript to " +
-                        "this call in Notion, or DON'T RECORD to log the call without one."
-                )
-            )
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setColor(0xFFC62828.toInt())
@@ -504,6 +542,11 @@ class CallRecordingService : Service() {
         private const val PROMPT_NOTIF_ID = 43
         /** Watchdog interval — verify/repair the recorder + listener this often. */
         private const val HEALTH_INTERVAL_MS = 120_000L
+        /** Wait up to CONNECT_RETRIES × CONNECT_RETRY_MS for the recorder to bind. */
+        private const val CONNECT_RETRIES = 8
+        private const val CONNECT_RETRY_MS = 500L
+        /** How long after start to check the recorder is really capturing. */
+        private const val VERIFY_DELAY_MS = 1_500L
         const val ACTION_RECORD = "com.callsync.app.RECORD"
         const val ACTION_DECLINE = "com.callsync.app.DECLINE"
         const val ACTION_PAUSE_RESUME = "com.callsync.app.PAUSE_RESUME"

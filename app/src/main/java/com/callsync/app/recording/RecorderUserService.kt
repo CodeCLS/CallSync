@@ -55,8 +55,14 @@ class RecorderUserService : IRecorderService.Stub {
     @SuppressLint("MissingPermission") // we run as shell UID, which holds the permission
     override fun startRecording(pfd: ParcelFileDescriptor, pcmPfd: ParcelFileDescriptor?, sampleRate: Int) {
         if (!recording.compareAndSet(false, true)) {
-            Log.w(TAG, "startRecording ignored: already running")
-            return
+            // A capture left over from an earlier app session (the app died or was
+            // restarted mid-recording, but this daemon lived on). Ignoring the new
+            // start here meant the app showed "Recording" while nothing was captured
+            // into its file, for every call until the daemon restarted. Stop the
+            // stale capture and start fresh.
+            Log.w(TAG, "startRecording: stale capture still running, restarting it")
+            stopRecording()
+            if (!recording.compareAndSet(false, true)) return
         }
         paused.set(false)
         captureThread = thread(name = "voicecall-capture") {
@@ -132,14 +138,11 @@ class RecorderUserService : IRecorderService.Stub {
                 drainInput(codec, pcm, read, presentationUs, endOfStream = false)
                 presentationUs += read.toLong() * 1_000_000L / (sampleRate * 2) // 2 bytes/sample mono
 
-                trackIndex = drainOutput(codec, muxer, bufferInfo, trackIndex) { started -> muxerStarted = started }
-                if (trackIndex >= 0 && !muxerStarted) {
-                    muxer.start(); muxerStarted = true
-                }
+                trackIndex = drainOutput(codec, muxer, bufferInfo, trackIndex) { muxerStarted = true }
             }
             // flush encoder
             drainInput(codec, ByteArray(0), 0, presentationUs, endOfStream = true)
-            drainOutput(codec, muxer, bufferInfo, trackIndex) { /* final */ }
+            drainOutput(codec, muxer, bufferInfo, trackIndex) { muxerStarted = true }
         } finally {
             runCatching { record.stop() }
             runCatching { record.release() }
@@ -219,7 +222,7 @@ class RecorderUserService : IRecorderService.Stub {
         muxer: MediaMuxer,
         info: MediaCodec.BufferInfo,
         trackIndexIn: Int,
-        onTrack: (Boolean) -> Unit,
+        onMuxerStarted: () -> Unit,
     ): Int {
         var trackIndex = trackIndexIn
         while (true) {
@@ -227,8 +230,12 @@ class RecorderUserService : IRecorderService.Stub {
             when {
                 out == MediaCodec.INFO_TRY_AGAIN_LATER -> return trackIndex
                 out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    // Start the muxer right here: the first encoded frame can come in
+                    // this same loop, and writing it to an unstarted muxer throws
+                    // IllegalStateException, which killed the capture thread at random.
                     trackIndex = muxer.addTrack(codec.outputFormat)
-                    onTrack(false)
+                    muxer.start()
+                    onMuxerStarted()
                 }
                 out >= 0 -> {
                     val encoded = codec.getOutputBuffer(out)

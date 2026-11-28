@@ -55,6 +55,7 @@ class CallLogSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        reviveWatcher()
         // Periodic and one-off runs are separate unique works and could overlap;
         // the lock keeps them from creating the same page twice.
         lock.withLock { syncOnce() }
@@ -110,6 +111,27 @@ class CallLogSyncWorker(
         if (created > 0) RecorderState.lastEvent.value = "Sent $created call(s) to Notion"
         Log.i(TAG, "sync done: created=$created failures=$failures")
         return if (failures > 0) Result.retry() else Result.success()
+    }
+
+    /**
+     * Safety net for the call watcher: if it died (killed by the system, app
+     * updated), start it again; it then runs its own health check. If Android
+     * refuses the start, raise the problem notification from here, since nothing
+     * else is left to do it.
+     */
+    private fun reviveWatcher() {
+        val ctx = applicationContext
+        if (!AppSettings.isOnboarded(ctx) || !AppSettings.watcherWanted(ctx)) return
+        if (RecorderState.serviceRunning.value) return
+        runCatching { com.callsync.app.service.CallRecordingService.start(ctx) }.onFailure {
+            Log.w(TAG, "could not restart the call watcher", it)
+            com.callsync.app.service.HealthMonitor.report(
+                ctx,
+                listOf(com.callsync.app.service.HealthMonitor.Problem(
+                    "The call watcher stopped and couldn't restart. Open CallSync to start it.", true,
+                )),
+            )
+        }
     }
 
     /**

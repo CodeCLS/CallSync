@@ -90,7 +90,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    var showSettings by remember { mutableStateOf(false) }
+                    var showSettings by remember {
+                        mutableStateOf(intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) == true)
+                    }
                     var showOnboarding by remember { mutableStateOf(!AppSettings.isOnboarded(this)) }
                     if (showOnboarding) {
                         OnboardingScreen(onDone = { showOnboarding = false })
@@ -623,6 +625,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Opens straight to Settings (from the problem notification). */
+        const val EXTRA_OPEN_SETTINGS = "open_settings"
         private val GREEN = Color(0xFF2E7D32)
         private val RED = Color(0xFFC62828)
         private val AMBER = Color(0xFFB26A00)

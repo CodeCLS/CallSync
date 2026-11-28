@@ -62,6 +62,12 @@ object AppSettings {
         return since
     }
 
+    /** False only after the user pressed "Stop watcher". */
+    fun watcherWanted(context: Context): Boolean = prefs(context).getBoolean(K_WATCHER, true)
+    fun setWatcherWanted(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(K_WATCHER, value).apply()
+    private const val K_WATCHER = "watcher_wanted"
+
     const val BACKFILL_DAYS = 30
     private const val K_SYNC_SINCE = "sync_since_ms"
 

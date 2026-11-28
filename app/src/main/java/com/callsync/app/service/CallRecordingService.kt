@@ -111,7 +111,13 @@ class CallRecordingService : Service() {
         }
         RecorderState.serviceRunning.value = true
 
-        // 3. Keep the widget's shown status honest.
+        // 3. Tell the user if something is broken. Checked a few seconds later so
+        //    a rebind started just above has time to finish (no false alarm).
+        healthHandler.postDelayed({
+            HealthMonitor.report(applicationContext, HealthMonitor.problems(applicationContext))
+        }, 3_000)
+
+        // 4. Keep the widget's shown status honest.
         com.callsync.app.widget.CallSyncWidget.refresh(applicationContext)
         Log.i(TAG, "health check: recorderReady=$recorderReady listening=${RecorderState.listeningForCalls.value}")
     }
@@ -554,11 +560,14 @@ class CallRecordingService : Service() {
         const val ACTION_CANCEL = "com.callsync.app.CANCEL"
 
         fun start(context: Context) {
+            AppSettings.setWatcherWanted(context, true)
             val intent = Intent(context, CallRecordingService::class.java)
             ContextCompat.startForegroundService(context, intent)
         }
 
+        /** User pressed "Stop watcher": don't auto-restart it, don't alarm about it. */
         fun stop(context: Context) {
+            AppSettings.setWatcherWanted(context, false)
             context.stopService(Intent(context, CallRecordingService::class.java))
         }
     }

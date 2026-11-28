@@ -48,6 +48,23 @@ object AppSettings {
     fun setAskBeforeRecording(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(K_ASK, value).apply()
 
+    /**
+     * Calls on or after this time are synced to Notion. Fixed on first use to
+     * [BACKFILL_DAYS] before then, so the first sync uploads recent history
+     * without flooding Notion with years of calls.
+     */
+    fun syncSinceMs(context: Context): Long {
+        val p = prefs(context)
+        val stored = p.getLong(K_SYNC_SINCE, 0L)
+        if (stored > 0) return stored
+        val since = System.currentTimeMillis() - BACKFILL_DAYS * 24L * 60 * 60 * 1000
+        p.edit().putLong(K_SYNC_SINCE, since).apply()
+        return since
+    }
+
+    const val BACKFILL_DAYS = 30
+    private const val K_SYNC_SINCE = "sync_since_ms"
+
     fun isOnboarded(context: Context): Boolean = prefs(context).getBoolean(K_ONBOARDED, false)
 
     fun save(

@@ -51,6 +51,7 @@ class CallRecordingService : Service() {
     /** The user tapped "Don't record" for the current call. */
     @Volatile private var declinedThisCall = false
     private var liveTranscriber: com.callsync.app.recording.LiveTranscriber? = null
+    private val promptOverlay by lazy { RecordPromptOverlay(this) }
     private val widgetHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val widgetTick = object : Runnable {
         override fun run() {
@@ -228,8 +229,10 @@ class CallRecordingService : Service() {
         inCall = false
         declinedThisCall = false
         cancelRecordPrompt()
+        // The call-log row for this call is written as the call ends; sync it.
+        com.callsync.app.sync.CallLogSyncWorker.enqueueSoon(applicationContext)
         if (!active) return
-        stopCurrent(save = true, reason = "Recording saved ${now()} — queued for sync")
+        stopCurrent(save = true, reason = "Recording saved ${now()}, transcript goes to Notion")
     }
 
     /**
@@ -394,6 +397,18 @@ class CallRecordingService : Service() {
      * the user decides per call whether it goes to Notion.
      */
     private fun showRecordPrompt() {
+        val shown = promptOverlay.show(
+            onRecord = { onRecordChosen() },
+            onDismiss = { onDeclineChosen() },
+        )
+        // An overlay can't draw above the lock screen, and a call answered on a
+        // locked phone shows over it, so the notification is needed there too.
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        if (!shown || locked) showRecordNotification()
+    }
+
+    /** Used when the overlay is not allowed, and on the lock screen. */
+    private fun showRecordNotification() {
         val mgr = getSystemService(NotificationManager::class.java)
         mgr.createNotificationChannel(
             NotificationChannel(PROMPT_CHANNEL_ID, "Record this call?", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -401,17 +416,16 @@ class CallRecordingService : Service() {
                 enableVibration(true)
             }
         )
-        val who = runCatching { lastCallLogEntry() }.getOrNull()
-            ?.let { it.cachedName ?: it.number.takeIf { n -> n != "unknown" } }
-        val title = if (who != null) "Record call with $who?" else "Record this call?"
+        // No contact name: at call start the call log still holds the *previous*
+        // call, so naming someone here would name the wrong person.
         val notification = NotificationCompat.Builder(this, PROMPT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(title)
-            .setContentText("Tap Record to transcribe it into Notion.")
+            .setContentTitle("Record this call?")
+            .setContentText("Tap Record to add the transcript in Notion.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "A call just started. Tap RECORD to record and transcribe it into Notion, " +
-                        "or DON'T RECORD to leave this call out."
+                    "A call just started. Tap RECORD to record it and add the transcript to " +
+                        "this call in Notion, or DON'T RECORD to log the call without one."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -428,6 +442,7 @@ class CallRecordingService : Service() {
     }
 
     private fun cancelRecordPrompt() {
+        promptOverlay.hide()
         getSystemService(NotificationManager::class.java).cancel(PROMPT_NOTIF_ID)
     }
 

@@ -44,6 +44,7 @@ object ShizukuManager {
             } else null
             com.callsync.app.service.RecorderState.recorderReady.value = recorder != null
             Log.i(TAG, "user service connected: ${recorder != null}")
+            recorder?.let { grantSelfAccess(it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -54,6 +55,26 @@ object ShizukuManager {
     }
 
     private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
+    /**
+     * Use the shell UID to grant the two things that make the call prompt
+     * reliable, so the user doesn't have to dig through system settings:
+     *  - "Display over other apps", so the Record pop-up shows on top of the call screen
+     *  - battery-optimisation exemption, so the call watcher isn't killed in the background
+     * Both are idempotent and only touch this app's own package.
+     */
+    private fun grantSelfAccess(service: IRecorderService) {
+        val pkg = BuildConfig.APPLICATION_ID
+        Thread {
+            listOf(
+                "appops set $pkg SYSTEM_ALERT_WINDOW allow",
+                "dumpsys deviceidle whitelist +$pkg",
+            ).forEach { cmd ->
+                val out = runCatching { service.exec(cmd) }.getOrElse { "failed: ${it.message}" }
+                Log.i(TAG, "$cmd -> $out")
+            }
+        }.start()
+    }
 
     /**
      * Register once (on app start) so a Shizuku started *after* us — or one that

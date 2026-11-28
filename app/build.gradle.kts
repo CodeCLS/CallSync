@@ -24,8 +24,8 @@ android {
         applicationId = "com.callsync.app"
         minSdk = 34          // FOREGROUND_SERVICE_MICROPHONE requires API 34; target is Android 15+ (API 35)
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2   // bump whenever IRecorderService changes: Shizuku restarts the daemon on a new version
+        versionName = "0.2.0"
 
         // ---- Keys read from local.properties / env (see README notes). ----
         // Deepgram prerecorded endpoint; swap for a local Whisper URL if desired.

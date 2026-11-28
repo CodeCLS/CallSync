@@ -72,6 +72,13 @@ class RecorderUserService : IRecorderService.Stub {
         }
     }
 
+    override fun exec(command: String): String = runCatching {
+        val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        out.trim()
+    }.getOrElse { "error: ${it.message}" }
+
     override fun stopRecording() {
         recording.set(false)
         captureThread?.let { runCatching { it.join(2_000) } }

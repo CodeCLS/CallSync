@@ -30,6 +30,12 @@ interface IRecorderService {
     void setPaused(boolean paused) = 4;
 
     /**
+     * Run a shell command as the shell UID and return stdout+stderr. Used only for
+     * fixed setup commands (appops / deviceidle) on the app's own package.
+     */
+    String exec(String command) = 5;
+
+    /**
      * Shizuku calls this when it tears the user service down. The transaction
      * code is fixed by the Shizuku protocol — do not change it.
      */

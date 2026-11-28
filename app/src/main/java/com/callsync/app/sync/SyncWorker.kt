@@ -12,6 +12,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.callsync.app.data.RecordingMeta
+import com.callsync.app.data.StoredTranscript
+import com.callsync.app.data.TranscriptStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -19,7 +21,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Sync pipeline: transcribe → create Notion page.
+ * Recording pipeline: transcribe → save the transcript for [CallLogSyncWorker].
  *
  * Durability model:
  *  - Each recording gets a sidecar JSON ("<audio>.m4a.json") holding its full
@@ -37,9 +39,8 @@ class SyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    // TODO: swap these two lines to change providers.
+    // TODO: swap this line to change providers.
     private val transcriber: TranscriptionProvider = HttpTranscriptionProvider()
-    private val syncTarget: SyncTarget = NotionClient()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val audioPath = inputData.getString(KEY_PATH) ?: return@withContext Result.failure()
@@ -59,81 +60,21 @@ class SyncWorker(
         val transcript = runCatching { transcriber.transcribe(audio) }.getOrNull()
         if (transcript == null) {
             // null = the transcription call itself failed (no network, API error).
-            // Transient — keep the file and retry later.
+            // Transient: keep the file and retry later.
             Log.w(TAG, "transcription failed; will retry: ${audio.name}")
             return@withContext Result.retry()
         }
 
-        // Empty-transcript guard: a non-null but blank transcript means the call
-        // connected but nobody spoke (ring-out, voicemail, pocket dial). We still
-        // log it as a "no answer" attempt — the outreach record and last-called
-        // tracking matter — but with a one-line note instead of a transcript, and
-        // we don't keep the silent audio. Notion failure is still retried so the
-        // entry is never lost.
-        // Personal filter: keep personal calls (family, friends) out of the work
-        // Notion log. Biased to push — only a clear personal signal holds a call
-        // back; it's still recorded in the app's local history.
-        if (CallClassifier.isPersonal(meta.contactName, meta.number, transcript)) {
-            Log.i(TAG, "personal call, kept out of Notion: ${audio.name}")
-            runCatching {
-                com.callsync.app.data.CallHistoryStore.add(
-                    applicationContext,
-                    com.callsync.app.data.CallRecord(
-                        startedAtEpochMs = meta.startedAtEpochMs,
-                        displayName = meta.displayName(),
-                        number = meta.number,
-                        direction = meta.direction,
-                        durationSeconds = meta.durationSeconds,
-                        status = com.callsync.app.data.CallStatus.PERSONAL,
-                        notionUrl = null,
-                    ),
-                )
-            }
-            com.callsync.app.service.RecorderState.lastEvent.value =
-                "Personal call kept private (${meta.displayName()})"
-            runCatching { audio.delete() }
-            runCatching { sidecar.delete() }
-            return@withContext Result.success()
-        }
-
-        val noAnswer = transcript.isBlank()
-        if (noAnswer) Log.i(TAG, "empty transcript -> logging as 'no answer': ${audio.name}")
-
-        val result = runCatching { syncTarget.createPage(meta, transcript, noAnswer) }.getOrNull()
-        if (result == null) {
-            Log.w(TAG, "notion failed; will retry: ${audio.name}")
-            return@withContext Result.retry()
-        }
-
-        // Record in the local history of tracked calls so the app can list it.
-        runCatching {
-            com.callsync.app.data.CallHistoryStore.add(
-                applicationContext,
-                com.callsync.app.data.CallRecord(
-                    startedAtEpochMs = meta.startedAtEpochMs,
-                    displayName = meta.displayName(),
-                    number = meta.number,
-                    direction = meta.direction,
-                    durationSeconds = meta.durationSeconds,
-                    status = if (noAnswer) com.callsync.app.data.CallStatus.NO_ANSWER
-                    else com.callsync.app.data.CallStatus.SYNCED,
-                    notionUrl = result.pageUrl,
-                ),
-            )
-        }
-
-        if (noAnswer) {
-            // Nothing worth keeping in the silent recording; just clear it.
-            com.callsync.app.service.RecorderState.lastEvent.value =
-                "Logged no-answer call (${meta.displayName()})"
-            runCatching { audio.delete() }
-            runCatching { sidecar.delete() }
-        } else {
-            com.callsync.app.service.RecorderState.lastEvent.value =
-                "Synced call (${meta.displayName()})"
-            markSynced(audio, sidecar)
-        }
-        Log.i(TAG, "synced ${audio.name}${if (noAnswer) " (no answer)" else ""}")
+        // Hand the transcript to the call-log sync, which attaches it to this
+        // call's Notion page (creating the page, or appending if it exists).
+        TranscriptStore.save(
+            applicationContext,
+            StoredTranscript(meta.startedAtEpochMs, meta.durationSeconds, transcript),
+        )
+        markSynced(audio, sidecar)
+        CallLogSyncWorker.enqueueSoon(applicationContext, delaySeconds = 0)
+        com.callsync.app.service.RecorderState.lastEvent.value = "Transcribed call (${meta.displayName()})"
+        Log.i(TAG, "transcribed ${audio.name}")
         Result.success()
     }
 

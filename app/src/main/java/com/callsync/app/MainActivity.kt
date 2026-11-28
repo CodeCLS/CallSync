@@ -58,9 +58,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.callsync.app.data.CallHistoryStore
-import com.callsync.app.data.CallRecord
-import com.callsync.app.data.CallStatus
+import com.callsync.app.data.CallEntry
+import com.callsync.app.data.CallKind
+import com.callsync.app.data.CallLogReader
+import com.callsync.app.data.ExcludedContacts
+import com.callsync.app.data.StoredTranscript
+import com.callsync.app.data.SyncedCall
+import com.callsync.app.data.SyncedCallsStore
+import com.callsync.app.data.TranscriptStore
+import com.callsync.app.sync.CallLogSyncWorker
 import com.callsync.app.service.CallRecordingService
 import com.callsync.app.service.RecorderState
 import com.callsync.app.shizuku.ShizukuManager
@@ -75,6 +81,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ShizukuManager.warmUp(applicationContext)
         com.callsync.app.sync.SyncWorker.enqueuePending(applicationContext)
+        CallLogSyncWorker.enqueueSoon(applicationContext, delaySeconds = 0)
         if (hasPhonePermission()) {
             if (ShizukuManager.hasPermission()) ShizukuManager.bind()
             CallRecordingService.start(this)
@@ -139,8 +146,9 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.padding(top = 16.dp),
             )
             Text(
-                "When a call starts you'll get a notification asking whether to record it. " +
-                    "Recorded calls are transcribed and saved as a page in your Notion database.",
+                "CallSync sends your call history to a Notion database: one page per call with " +
+                    "time and length. When a call starts, a pop-up asks whether to record it; " +
+                    "recorded calls also get their transcript on the page.",
                 style = MaterialTheme.typography.bodyMedium,
             )
 
@@ -224,24 +232,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openSettings(action: String) {
+        runCatching {
+            startActivity(Intent(action, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     private fun openUrl(url: String) {
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
-    // ---- Home: compact status + past calls --------------------------------
+    // ---- Home: status + the phone's call history ---------------------------
 
     @Composable
     private fun HomeScreen(onOpenSettings: () -> Unit) {
         val context = LocalContext.current
-        var history by remember { mutableStateOf(CallHistoryStore.all(context)) }
-        // Refresh the list periodically so newly-synced calls show up.
+        var calls by remember { mutableStateOf(emptyList<CallEntry>()) }
+        var synced by remember { mutableStateOf(emptyMap<Long, SyncedCall>()) }
+        var transcripts by remember { mutableStateOf(emptyList<StoredTranscript>()) }
+        var excluded by remember { mutableStateOf(ExcludedContacts.all(context)) }
+        var canReadLog by remember { mutableStateOf(CallLogReader.hasPermission(context)) }
+        val sinceMs = remember { AppSettings.syncSinceMs(context) }
+
+        val callLogPermission = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            canReadLog = granted
+            if (granted) CallLogSyncWorker.enqueueSoon(context, delaySeconds = 0)
+        }
+
+        // Refresh so new calls and their Notion status show up without reopening.
         LaunchedEffect(Unit) {
             while (true) {
-                history = CallHistoryStore.all(context)
-                delay(3000)
+                canReadLog = CallLogReader.hasPermission(context)
+                val loaded = withContext(Dispatchers.IO) {
+                    Triple(
+                        CallLogReader.since(context, sinceMs, limit = 300),
+                        SyncedCallsStore.all(context),
+                        TranscriptStore.all(context),
+                    )
+                }
+                calls = loaded.first; synced = loaded.second; transcripts = loaded.third
+                delay(4000)
             }
+        }
+
+        fun setSend(call: CallEntry, send: Boolean) {
+            ExcludedContacts.set(context, call.number, excluded = !send)
+            excluded = ExcludedContacts.all(context)
+            CallLogSyncWorker.enqueueSoon(context, delaySeconds = 0)
         }
 
         Scaffold(
@@ -251,38 +292,58 @@ class MainActivity : ComponentActivity() {
                 }
             },
         ) { inner ->
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(inner)
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                // Leave room so the FAB never covers the last row.
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp),
             ) {
-                Text(
-                    "CallSync",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.padding(top = 24.dp, bottom = 12.dp),
-                )
-
-                CompactStatus()
-
-                Spacer(Modifier.size(16.dp))
-                Text("Past calls", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.size(8.dp))
-
-                if (history.isEmpty()) {
+                item {
                     Text(
-                        "No calls tracked yet. Once a call is recorded and synced to " +
-                            "Notion, it appears here.",
-                        style = MaterialTheme.typography.bodySmall,
+                        "CallSync",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(top = 24.dp, bottom = 12.dp),
                     )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        // Leave room so the FAB never covers the last row.
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp),
-                    ) {
-                        items(history) { rec -> CallRow(rec) }
+                    CompactStatus()
+                    Spacer(Modifier.size(16.dp))
+                    Text("Call history", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Every call goes to Notion with its time and length, plus the transcript " +
+                            "if you recorded it. Switch a contact off to keep all their calls out, " +
+                            "now and later. Calls already sent move to Notion's trash.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GREY,
+                    )
+                    Spacer(Modifier.size(4.dp))
+                }
+                when {
+                    !canReadLog -> item {
+                        Text(
+                            "CallSync needs access to your call history to show it here and send it to Notion.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Button(onClick = { callLogPermission.launch(Manifest.permission.READ_CALL_LOG) }) {
+                            Text("Allow call history")
+                        }
+                    }
+                    calls.isEmpty() -> item {
+                        Text(
+                            "No calls in the last ${AppSettings.BACKFILL_DAYS} days yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    else -> items(calls, key = { it.id }) { call ->
+                        CallRow(
+                            call = call,
+                            synced = synced[call.id],
+                            hasTranscript = TranscriptStore.findFor(call, transcripts) != null,
+                            send = call.contactKey !in excluded,
+                            onSendChange = { setSend(call, it) },
+                        )
                     }
                 }
             }
@@ -290,48 +351,56 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun CallRow(rec: CallRecord) {
+    private fun CallRow(
+        call: CallEntry,
+        synced: SyncedCall?,
+        hasTranscript: Boolean,
+        send: Boolean,
+        onSendChange: (Boolean) -> Unit,
+    ) {
         val context = LocalContext.current
-        val clickable = !rec.notionUrl.isNullOrBlank()
+        val url = synced?.url?.takeIf { send && it.isNotBlank() }
         Card(
             modifier = Modifier.fillMaxWidth().let {
-                if (clickable) it.clickable {
+                if (url != null) it.clickable {
                     runCatching {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(rec.notionUrl))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }
                 } else it
             },
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        directionArrow(rec) + "  " + rec.displayName,
+                        kindIcon(call.kind) + "  " + call.displayName(),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = if (send) Color.Unspecified else GREY,
                     )
-                    Spacer(Modifier.size(0.dp).weight(1f))
-                    when (rec.status) {
-                        CallStatus.NO_ANSWER ->
-                            Text("no answer", style = MaterialTheme.typography.labelSmall, color = AMBER)
-                        CallStatus.PERSONAL ->
-                            Text("personal · private", style = MaterialTheme.typography.labelSmall, color = GREY)
-                        CallStatus.SYNCED -> {}
+                    val length = when (call.kind) {
+                        CallKind.MISSED -> " · missed"
+                        CallKind.REJECTED -> " · declined"
+                        else -> if (call.durationSeconds == 0L) " · no answer"
+                        else " · " + NotionClient.formatDuration(call.durationSeconds)
                     }
+                    Text("${formatWhen(call.dateMs)}$length", style = MaterialTheme.typography.bodySmall)
+                    val (status, color) = when {
+                        !send -> "Not sent to Notion" to GREY
+                        synced != null && (synced.hasTranscript || !hasTranscript) ->
+                            (if (synced.hasTranscript) "In Notion · with transcript ↗" else "In Notion ↗") to BLUE
+                        synced != null -> "In Notion · adding transcript…" to AMBER
+                        else -> "Sending to Notion…" to AMBER
+                    }
+                    Text(status, style = MaterialTheme.typography.labelSmall, color = color)
                 }
-                Spacer(Modifier.size(2.dp))
-                val dur = if (rec.status == CallStatus.NO_ANSWER) "" else " · ${formatDuration(rec.durationSeconds)}"
-                Text(
-                    "${formatWhen(rec.startedAtEpochMs)}$dur",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (rec.number != rec.displayName) {
-                    Text(rec.number, style = MaterialTheme.typography.bodySmall)
-                }
-                if (clickable) {
-                    Text("Open in Notion ↗", style = MaterialTheme.typography.labelSmall, color = BLUE)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Switch(checked = send, onCheckedChange = onSendChange)
+                    Text("Notion", style = MaterialTheme.typography.labelSmall, color = GREY)
                 }
             }
         }
@@ -400,7 +469,7 @@ class MainActivity : ComponentActivity() {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Ask before recording", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (askFirst) "Each call shows a Record / Don't record notification"
+                                if (askFirst) "Each call shows a Record pop-up on the call screen"
                                 else "Every call records automatically",
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -417,6 +486,29 @@ class MainActivity : ComponentActivity() {
             }
 
             StatusPanel()
+
+            var canOverlay by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(this@MainActivity)) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    canOverlay = android.provider.Settings.canDrawOverlays(this@MainActivity)
+                    delay(1000)
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusRow("Record pop-up over the call screen", if (canOverlay) GREEN else RED, ok = canOverlay)
+                    if (!canOverlay) {
+                        Text(
+                            "Granted automatically once Shizuku is connected. Until then you get a " +
+                                "notification instead, which some phones hide during calls.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(onClick = {
+                            openSettings(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        }) { Text("Allow display over other apps") }
+                    }
+                }
+            }
 
             if (hint.isNotBlank()) {
                 Text(hint, style = MaterialTheme.typography.bodySmall)
@@ -504,20 +596,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun directionArrow(rec: CallRecord): String = when (rec.direction) {
-        com.callsync.app.data.CallDirection.INCOMING -> "↓"
-        com.callsync.app.data.CallDirection.OUTGOING -> "↑"
-        com.callsync.app.data.CallDirection.UNKNOWN -> "•"
+    private fun kindIcon(kind: CallKind): String = when (kind) {
+        CallKind.INCOMING -> "↓"
+        CallKind.OUTGOING -> "↑"
+        CallKind.MISSED, CallKind.REJECTED -> "✕"
+        CallKind.OTHER -> "•"
     }
 
     private fun formatWhen(epochMs: Long): String =
         SimpleDateFormat("EEE d MMM · HH:mm", Locale.getDefault()).format(Date(epochMs))
-
-    private fun formatDuration(seconds: Long): String {
-        val m = seconds / 60
-        val s = seconds % 60
-        return if (m > 0) "${m}m ${s}s" else "${s}s"
-    }
 
     private fun hasPhonePermission(): Boolean =
         checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&

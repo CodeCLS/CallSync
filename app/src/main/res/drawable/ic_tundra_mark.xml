@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tundra Health mark, from the design system's tundra-mark.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="24dp"
+    android:viewportWidth="241"
+    android:viewportHeight="160">
+    <path
+        android:pathData="M13 153.978L235.182 154.361"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#F8F2DC"
+        android:pathData="M63.7491 105.417C65.7128 108.341 70.003 108.372 72.0092 105.477L141.011 5.92177C142.998 3.05478 147.236 3.05231 149.226 5.91699L235.544 130.147C237.847 133.462 235.475 138 231.437 138H9.34023C5.34723 138 2.96517 133.55 5.1794 130.227L38.5029 80.2193C40.4776 77.2561 44.8289 77.2481 46.8144 80.2041L63.7491 105.417Z" />
+</vector>

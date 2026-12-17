@@ -6,11 +6,11 @@ An Android app that sends your phone's call history to a Notion database, and re
 
 1. **Every call goes to Notion automatically.** CallSync reads the phone's call log and creates one page per call: who, incoming/outgoing/missed, start and end time, and length. On first launch it backfills the last 30 days.
 2. **You choose which contacts.** The home screen lists your call history. Switch a contact off and none of their calls go to Notion, now or later. Pages already sent for that contact move to Notion's trash (restorable for 30 days). Switch them back on and their calls are sent again.
-3. **Record when you want a transcript.** When a call connects, a pop-up appears on top of the call screen: **● Record** or **Not now**. If you record, the call is transcribed with Deepgram (`nova-3`, multilingual) and the transcript is added to that call's Notion page. On a locked phone the same question also comes as a notification.
+3. **Record when you want a transcript.** When a call connects, a small round Tundra bubble floats over the call screen. Tap it to record; a red dot on the bubble shows that recording is running, and tapping it again opens the recording screen. Drag it to the ✕ at the bottom to skip this call. If you record, the call is transcribed with Deepgram (`nova-3`, multilingual) and the transcript is added to that call's Notion page. On a locked phone, a notification asks whether to record.
 
-Settings has a switch to turn off the pop-up, so every call records automatically.
+Settings has a switch to turn off the bubble, so every call records automatically.
 
-The pop-up needs "Display over other apps". CallSync grants this to itself through Shizuku, together with a battery-optimisation exemption so the call watcher keeps running. Without Shizuku you can allow it under **Settings → Allow display over other apps**.
+The bubble needs "Display over other apps". CallSync grants this to itself through Shizuku, together with a battery-optimisation exemption so the call watcher keeps running. Without Shizuku you can allow it under **Settings → Allow display over other apps**.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ Values entered in the app override these. **Don't share an APK built with these 
 
 ## Project layout
 
-- `service/CallRecordingService.kt`: watches the call state, shows the Record pop-up (`RecordPromptOverlay.kt`), starts and stops recording
+- `service/CallRecordingService.kt`: watches the call state, shows the Record bubble (`RecordPromptOverlay.kt`), starts and stops recording
 - `recording/`: the Shizuku-side recorder and the live Deepgram transcriber
 - `sync/CallLogSyncWorker.kt`: mirrors the call log into Notion, attaches transcripts, takes back pages of excluded contacts (after every call and every 15 minutes)
 - `sync/SyncWorker.kt`: transcribes a finished recording (WorkManager, retries until it succeeds)

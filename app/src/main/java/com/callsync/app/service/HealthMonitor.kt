@@ -52,7 +52,7 @@ object HealthMonitor {
             out += Problem("Call history access is off, so calls aren't sent to Notion.", false)
         }
         if (AppSettings.askBeforeRecording(context) && !Settings.canDrawOverlays(context)) {
-            out += Problem("The Record pop-up can't show over the call screen.", false)
+            out += Problem("The Record bubble can't show over the call screen.", false)
         }
         if (AppSettings.notionToken(context).isBlank() || AppSettings.notionDatabaseId(context).isBlank()) {
             out += Problem("Notion isn't connected.", false)

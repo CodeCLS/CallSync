@@ -167,7 +167,8 @@ class CallRecordingService : Service() {
 
     /** User tapped "Record" on the call prompt. */
     private fun onRecordChosen() {
-        cancelRecordPrompt()
+        // The bubble stays for the whole call and shows a red dot once recording runs.
+        cancelRecordNotification()
         if (!inCall) {
             RecorderState.lastEvent.value = "Call already ended — nothing to record"
             return
@@ -227,6 +228,7 @@ class CallRecordingService : Service() {
                 active = true
                 paused = false
                 RecorderState.recording.value = true
+                promptOverlay.setRecording(true)
                 RecorderState.paused.value = false
                 RecorderState.startedAtMs.value = startedAtMs
                 RecorderState.lastEvent.value = "Recording started ${now()}"
@@ -291,6 +293,7 @@ class CallRecordingService : Service() {
         currentPfd = null
         currentFile = null
         RecorderState.recording.value = false
+        promptOverlay.setRecording(false)
         RecorderState.lastEvent.value = reason
         // Drop the microphone type again — back to the idle specialUse watcher.
         startForegroundTyped(
@@ -316,6 +319,7 @@ class CallRecordingService : Service() {
         runCatching { ShizukuManager.recorder?.setPaused(paused) }
         RecorderState.recording.value = !paused
         RecorderState.paused.value = paused
+        promptOverlay.setPaused(paused)
         RecorderState.lastEvent.value = if (paused) "Paused ${now()}" else "Resumed ${now()}"
         updateNotification(if (paused) "Paused" else "Recording…")
         com.callsync.app.widget.CallSyncWidget.refresh(applicationContext)
@@ -439,12 +443,13 @@ class CallRecordingService : Service() {
     }
 
     /**
-     * Big, high-priority heads-up notification shown when a call connects, so
-     * the user decides per call whether it goes to Notion.
+     * Shows the Tundra bubble when a call connects, so the user decides per call
+     * whether it is recorded. Falls back to a heads-up notification.
      */
     private fun showRecordPrompt() {
         val shown = promptOverlay.show(
             onRecord = { onRecordChosen() },
+            onOpen = { openRecordingScreen() },
             onDismiss = { onDeclineChosen() },
         )
         // An overlay can't draw above the lock screen, and a call answered on a
@@ -487,7 +492,18 @@ class CallRecordingService : Service() {
 
     private fun cancelRecordPrompt() {
         promptOverlay.hide()
+        cancelRecordNotification()
+    }
+
+    private fun cancelRecordNotification() {
         getSystemService(NotificationManager::class.java).cancel(PROMPT_NOTIF_ID)
+    }
+
+    private fun openRecordingScreen() {
+        startActivity(
+            Intent(this, com.callsync.app.RecordingActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
     }
 
     private fun actionPendingIntent(action: String, requestCode: Int): android.app.PendingIntent {

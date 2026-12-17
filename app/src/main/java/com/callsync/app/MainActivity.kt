@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
             )
             Text(
                 "CallSync sends your call history to a Notion database: one page per call with " +
-                    "time and length. When a call starts, a pop-up asks whether to record it; " +
+                    "time and length. When a call starts, a Tundra bubble appears: tap it to record; " +
                     "recorded calls also get their transcript on the page.",
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -471,7 +471,7 @@ class MainActivity : ComponentActivity() {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Ask before recording", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (askFirst) "Each call shows a Record pop-up on the call screen"
+                                if (askFirst) "Each call shows a Tundra bubble. Tap it to record, and let the other person know first"
                                 else "Every call records automatically",
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -498,7 +498,7 @@ class MainActivity : ComponentActivity() {
             }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusRow("Record pop-up over the call screen", if (canOverlay) GREEN else RED, ok = canOverlay)
+                    StatusRow("Record bubble over the call screen", if (canOverlay) GREEN else RED, ok = canOverlay)
                     if (!canOverlay) {
                         Text(
                             "Granted automatically once Shizuku is connected. Until then you get a " +

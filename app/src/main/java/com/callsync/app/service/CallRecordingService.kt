@@ -158,6 +158,10 @@ class CallRecordingService : Service() {
         updateNotification("Call active — not recording")
         if (declinedThisCall) return
         if (AppSettings.askBeforeRecording(this)) {
+            if (AppSettings.bubbleRemoved(this)) {
+                RecorderState.lastEvent.value = "Call detected ${now()} — bubble removed, open CallSync to bring it back"
+                return
+            }
             showRecordPrompt()
             RecorderState.lastEvent.value = "Call detected ${now()} — waiting for Record / Don't record"
         } else {
@@ -167,7 +171,7 @@ class CallRecordingService : Service() {
 
     /** User tapped "Record" on the call prompt. */
     private fun onRecordChosen() {
-        // The bubble stays for the whole call and shows a red dot once recording runs.
+        // The bubble stays for the whole call and snows once recording runs.
         cancelRecordNotification()
         if (!inCall) {
             RecorderState.lastEvent.value = "Call already ended — nothing to record"
@@ -181,6 +185,18 @@ class CallRecordingService : Service() {
         cancelRecordPrompt()
         declinedThisCall = true
         RecorderState.lastEvent.value = "Call at ${now()} not recorded — tap ● Record in the notification to start anyway"
+    }
+
+    /** User dropped the bubble on the ✕: gone for this and later calls until the app is opened. */
+    private fun onBubbleRemoved() {
+        AppSettings.setBubbleRemoved(this, true)
+        onDeclineChosen()
+    }
+
+    /** The app was opened after the bubble had been removed. */
+    private fun onRestoreBubble() {
+        declinedThisCall = false
+        if (inCall && !active && AppSettings.askBeforeRecording(this)) showRecordPrompt()
     }
 
     private fun startRecording(attempt: Int = 0) {
@@ -450,7 +466,7 @@ class CallRecordingService : Service() {
         val shown = promptOverlay.show(
             onRecord = { onRecordChosen() },
             onOpen = { openRecordingScreen() },
-            onDismiss = { onDeclineChosen() },
+            onDismiss = { onBubbleRemoved() },
         )
         // An overlay can't draw above the lock screen, and a call answered on a
         // locked phone shows over it, so the notification is needed there too.
@@ -537,6 +553,7 @@ class CallRecordingService : Service() {
         when (intent?.action) {
             ACTION_RECORD -> onRecordChosen()
             ACTION_DECLINE -> onDeclineChosen()
+            ACTION_RESTORE_BUBBLE -> onRestoreBubble()
             ACTION_PAUSE_RESUME -> togglePause()
             ACTION_STOP_SAVE -> stopCurrent(save = true, reason = "Stopped & saved ${now()}")
             ACTION_CANCEL -> stopCurrent(save = false, reason = "Cancelled ${now()} — discarded")
@@ -571,6 +588,7 @@ class CallRecordingService : Service() {
         private const val VERIFY_DELAY_MS = 1_500L
         const val ACTION_RECORD = "com.callsync.app.RECORD"
         const val ACTION_DECLINE = "com.callsync.app.DECLINE"
+        const val ACTION_RESTORE_BUBBLE = "com.callsync.app.RESTORE_BUBBLE"
         const val ACTION_PAUSE_RESUME = "com.callsync.app.PAUSE_RESUME"
         const val ACTION_STOP_SAVE = "com.callsync.app.STOP_SAVE"
         const val ACTION_CANCEL = "com.callsync.app.CANCEL"
@@ -578,6 +596,11 @@ class CallRecordingService : Service() {
         fun start(context: Context) {
             AppSettings.setWatcherWanted(context, true)
             val intent = Intent(context, CallRecordingService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun restoreBubble(context: Context) {
+            val intent = Intent(context, CallRecordingService::class.java).setAction(ACTION_RESTORE_BUBBLE)
             ContextCompat.startForegroundService(context, intent)
         }
 

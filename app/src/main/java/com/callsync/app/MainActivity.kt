@@ -608,6 +608,14 @@ class MainActivity : ComponentActivity() {
     private fun formatWhen(epochMs: Long): String =
         SimpleDateFormat("EEE d MMM · HH:mm", Locale.getDefault()).format(Date(epochMs))
 
+    /** Opening the app brings back a bubble the user had removed, also mid-call. */
+    override fun onStart() {
+        super.onStart()
+        if (!AppSettings.bubbleRemoved(this)) return
+        AppSettings.setBubbleRemoved(this, false)
+        if (hasPhonePermission() && AppSettings.watcherWanted(this)) CallRecordingService.restoreBubble(this)
+    }
+
     private fun hasPhonePermission(): Boolean =
         checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

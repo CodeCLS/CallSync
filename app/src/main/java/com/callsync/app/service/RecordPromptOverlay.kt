@@ -20,9 +20,10 @@ import kotlin.math.hypot
 
 /**
  * A small round Tundra bubble floating over the in-call screen (like Telegram's
- * chat heads). Tap it to record; while recording it carries a red dot and a tap
- * opens the recording screen. It can be dragged anywhere and snaps to the nearest
- * side; dropping it on the ✕ at the bottom means "not this call".
+ * chat heads). Tap it to record; while recording it snows inside the bubble
+ * and a tap opens the recording screen. It can be dragged anywhere and snaps to the nearest
+ * side; dropping it on the ✕ at the bottom removes it
+ * until the app is opened again.
  *
  * Needs "Display over other apps"; [ShizukuManager] grants it through the shell.
  * When it isn't granted, [show] returns false and the caller falls back to the
@@ -32,7 +33,7 @@ class RecordPromptOverlay(private val context: Context) {
 
     private val wm = context.getSystemService(WindowManager::class.java)
     private var view: View? = null
-    private var recordingDot: View? = null
+    private var snow: SnowView? = null
     private var dismissTarget: View? = null
     private var recording = false
 
@@ -62,20 +63,20 @@ class RecordPromptOverlay(private val context: Context) {
     fun setRecording(on: Boolean) {
         recording = on
         setPaused(false)
-        recordingDot?.visibility = if (on) View.VISIBLE else View.GONE
+        snow?.visibility = if (on) View.VISIBLE else View.GONE
         view?.contentDescription = if (on) "Recording this call. Open recording" else "Record this call"
     }
 
-    /** Grey dot while paused, red while audio is being captured. */
+    /** The snow stands still while paused. */
     fun setPaused(paused: Boolean) {
-        (recordingDot?.background as? GradientDrawable)?.setColor(if (paused) GREY else RED)
+        snow?.paused = paused
     }
 
     fun hide() {
         hideDismissTarget()
         val v = view ?: return
         view = null
-        recordingDot = null
+        snow = null
         recording = false
         runCatching { wm.removeView(v) }
     }
@@ -89,18 +90,15 @@ class RecordPromptOverlay(private val context: Context) {
             background = oval(INK)
             elevation = dp(4).toFloat()
         }
-        val dot = View(context).apply {
-            background = oval(RED).apply { setStroke(dp(2), 0xFFFFFFFF.toInt()) }
-            elevation = dp(5).toFloat()
+        val snowfall = SnowView(context).apply {
+            elevation = dp(4).toFloat() // same as the icon, so it draws on top of it
+            outlineProvider = null
             visibility = View.GONE
         }
-        recordingDot = dot
+        snow = snowfall
         return FrameLayout(context).apply {
             addView(icon, FrameLayout.LayoutParams(dp(BUBBLE_DP), dp(BUBBLE_DP), Gravity.CENTER))
-            addView(dot, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP or Gravity.RIGHT).apply {
-                topMargin = dp(7)
-                rightMargin = dp(7)
-            })
+            addView(snowfall, FrameLayout.LayoutParams(dp(BUBBLE_DP), dp(BUBBLE_DP), Gravity.CENTER))
         }
     }
 
@@ -216,7 +214,5 @@ class RecordPromptOverlay(private val context: Context) {
         private const val WINDOW_DP = 72
         private const val DISMISS_RADIUS_DP = 72
         private val INK = 0xFF3B3A35.toInt()
-        private val GREY = 0xFF9E9E9E.toInt()
-        private val RED = 0xFFC62828.toInt()
     }
 }

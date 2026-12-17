@@ -6,7 +6,7 @@ An Android app that sends your phone's call history to a Notion database, and re
 
 1. **Every call goes to Notion automatically.** CallSync reads the phone's call log and creates one page per call: who, incoming/outgoing/missed, start and end time, and length. On first launch it backfills the last 30 days.
 2. **You choose which contacts.** The home screen lists your call history. Switch a contact off and none of their calls go to Notion, now or later. Pages already sent for that contact move to Notion's trash (restorable for 30 days). Switch them back on and their calls are sent again.
-3. **Record when you want a transcript.** When a call connects, a small round Tundra bubble floats over the call screen. Tap it to record; a red dot on the bubble shows that recording is running, and tapping it again opens the recording screen. Drag it to the ✕ at the bottom to skip this call. If you record, the call is transcribed with Deepgram (`nova-3`, multilingual) and the transcript is added to that call's Notion page. On a locked phone, a notification asks whether to record.
+3. **Record when you want a transcript.** When a call connects, a small round Tundra bubble floats over the call screen. Tap it to record; snow falling in the bubble shows that recording is running (it freezes while paused), and tapping it again opens the recording screen. Drag it to the ✕ at the bottom to remove it; it stays away, for later calls too, until you open CallSync again. If you record, the call is transcribed with Deepgram (`nova-3`, multilingual) and the transcript is added to that call's Notion page. On a locked phone, a notification asks whether to record.
 
 Settings has a switch to turn off the bubble, so every call records automatically.
 

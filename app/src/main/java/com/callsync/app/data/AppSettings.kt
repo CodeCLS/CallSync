@@ -68,6 +68,12 @@ object AppSettings {
         prefs(context).edit().putBoolean(K_WATCHER, value).apply()
     private const val K_WATCHER = "watcher_wanted"
 
+    /** The user dropped the Record bubble on the ✕: don't ask again until they open the app. */
+    fun bubbleRemoved(context: Context): Boolean = prefs(context).getBoolean(K_BUBBLE_REMOVED, false)
+    fun setBubbleRemoved(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(K_BUBBLE_REMOVED, value).apply()
+    private const val K_BUBBLE_REMOVED = "bubble_removed"
+
     const val BACKFILL_DAYS = 30
     private const val K_SYNC_SINCE = "sync_since_ms"
 
